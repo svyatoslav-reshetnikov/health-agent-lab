@@ -1,0 +1,70 @@
+name: AI Quality Gate
+
+on:
+  push:
+    branches:
+      - main
+
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  ai-evals:
+    runs-on: ubuntu-latest
+
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Create environment file
+        run: |
+          printf 'GEMINI_API_KEY=%s\n' "$GEMINI_API_KEY" > .env
+
+      - name: Start services
+        run: |
+          docker compose up -d --build
+
+      - name: Wait for Qdrant
+        run: |
+          for i in {1..30}; do
+            if curl -fsS http://localhost:6333/readyz; then
+              echo "Qdrant is ready"
+              exit 0
+            fi
+
+            echo "Waiting for Qdrant..."
+            sleep 2
+          done
+
+          echo "Qdrant failed to start"
+          docker compose logs qdrant
+          exit 1
+
+      - name: Index knowledge base
+        run: |
+          docker compose exec -T api python -c "
+          from app.rag.retriever import load_documents
+          from app.rag.indexer import index_document
+
+          for document in load_documents():
+              index_document(document)
+          "
+
+      - name: Run AI quality gate
+        run: |
+          docker compose exec -T api \
+            python -m app.evals.test_lab_analysis
+
+      - name: Show logs on failure
+        if: failure()
+        run: |
+          docker compose logs
+
+      - name: Stop services
+        if: always()
+        run: |
+          docker compose down -v
