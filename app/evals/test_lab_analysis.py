@@ -21,10 +21,14 @@ def run_eval():
     ]
 
     rag_sources = []
+    lab_results = {}
 
     for item in result["trace"]:
         if item["tool"] == "search_medical_knowledge":
             rag_sources.extend(item["result"])
+
+        if item["tool"] == "get_lab_results":
+            lab_results = item["result"]
 
     checks = []
 
@@ -96,6 +100,7 @@ def run_eval():
     groundedness_result = evaluate_groundedness(
         answer=answer,
         sources=rag_sources,
+        tool_facts=lab_results,
     )
 
     checks.append({

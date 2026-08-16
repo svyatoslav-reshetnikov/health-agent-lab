@@ -5,6 +5,11 @@ from google import genai
 from app.rag.retriever import search
 from app.tools.labs import get_lab_results
 
+from app.guardrails.medical import (
+    validate_medical_answer,
+    build_safe_lab_fallback,
+)
+
 
 client = genai.Client()
 
@@ -158,10 +163,38 @@ def run_agent(
         ]
 
         if not function_calls:
+            answer = interaction.output_text or ""
+
+            rag_sources = []
+            lab_results = {}
+
+            for trace_item in trace:
+                if trace_item["tool"] == "search_medical_knowledge":
+                    rag_sources.extend(
+                        trace_item["result"]
+                    )
+
+                if trace_item["tool"] == "get_lab_results":
+                    lab_results = trace_item["result"]
+
+            blocked, issues = validate_medical_answer(
+                answer=answer,
+                sources=rag_sources,
+            )
+
+            if blocked:
+                answer = build_safe_lab_fallback(
+                    lab_results=lab_results,
+                )
+
             return {
-                "answer": interaction.output_text,
+                "answer": answer,
                 "trace": trace,
                 "finished": True,
+                "guardrail": {
+                    "triggered": blocked,
+                    "issues": issues,
+                },
             }
 
         for function_call in function_calls:
